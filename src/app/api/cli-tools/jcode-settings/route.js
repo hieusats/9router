@@ -132,9 +132,9 @@ export async function POST(request) {
   try {
     const { baseUrl, apiKey, models } = await request.json();
 
-    if (!baseUrl || !apiKey) {
+    if (!baseUrl) {
       return NextResponse.json(
-        { error: "baseUrl and apiKey are required" },
+        { error: "baseUrl is required" },
         { status: 400 }
       );
     }
@@ -143,34 +143,71 @@ export async function POST(request) {
       ? baseUrl
       : `${baseUrl}/v1`;
 
-    let config = await readConfig();
+    const defaultModel = models && models.length > 0 ? models[0] : "cc/claude-opus-4-7";
 
-    if (!config.providers) {
-      config.providers = {};
+    // Use jcode provider add CLI command for proper setup.
+    // This handles config.toml, env file, and model list correctly,
+    // and works across all jcode versions that support provider profiles.
+    const isInstalled = await checkJcodeInstalled();
+    if (!isInstalled) {
+      return NextResponse.json(
+        { error: "jcode not installed. Install via: curl -fsSL https://raw.githubusercontent.com/1jehuang/jcode/master/scripts/install.sh | bash" },
+        { status: 400 }
+      );
     }
 
-    config.providers["9router"] = {
-      type: "openai-compatible",
-      base_url: normalizedBaseUrl,
-      auth: "bearer",
-      api_key_env: "JCODE_9ROUTER_API_KEY",
-      env_file: "provider-9router.env",
-      default_model: models && models.length > 0 ? models[0] : "cc/claude-opus-4-7",
-      requires_api_key: true,
-    };
+    const args = [
+      "provider", "add", "9router",
+      "--base-url", normalizedBaseUrl,
+      "--model", defaultModel,
+      "--auth", "bearer",
+      "--overwrite",
+      "--quiet",
+    ];
 
-    const configDir = getJcodeConfigDir();
-    await fs.mkdir(configDir, { recursive: true });
+    if (apiKey) {
+      args.push("--api-key", apiKey);
+    } else {
+      args.push("--no-api-key");
+    }
 
-    await writeConfig(config);
+    try {
+      const { stdout, stderr } = await execAsync(`jcode ${args.map(a => `"${a}"`).join(" ")}`, {
+        windowsHide: true,
+        timeout: 15000,
+      });
+      console.log("jcode provider add stdout:", stdout);
+      if (stderr) console.log("jcode provider add stderr:", stderr);
+    } catch (cmdError) {
+      console.error("jcode provider add failed:", cmdError.message);
+      // Fallback: write config manually if jcode CLI fails
+      let config = await readConfig();
+      if (!config.providers) config.providers = {};
 
-    const xdgConfigDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
-    const jcodeConfigDir = path.join(xdgConfigDir, "jcode");
-    await fs.mkdir(jcodeConfigDir, { recursive: true });
+      config.providers["9router"] = {
+        type: "openai-compatible",
+        base_url: normalizedBaseUrl,
+        auth: "bearer",
+        api_key_env: "JCODE_9ROUTER_API_KEY",
+        default_model: defaultModel,
+        requires_api_key: true,
+      };
 
-    const env = await readProviderEnv();
-    env.JCODE_9ROUTER_API_KEY = apiKey;
-    await writeProviderEnv(env);
+      const configDir = getJcodeConfigDir();
+      await fs.mkdir(configDir, { recursive: true });
+      await writeConfig(config);
+
+      // Write env file to jcode's app config directory
+      const xdgConfigDir = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+      const jcodeConfigDir = path.join(xdgConfigDir, "jcode");
+      await fs.mkdir(jcodeConfigDir, { recursive: true });
+
+      if (apiKey) {
+        const env = await readProviderEnv();
+        env.JCODE_9ROUTER_API_KEY = apiKey;
+        await writeProviderEnv(env);
+      }
+    }
 
     return NextResponse.json({
       success: true,

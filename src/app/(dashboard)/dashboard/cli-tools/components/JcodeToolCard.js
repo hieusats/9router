@@ -189,7 +189,6 @@ type = "openai-compatible"
 base_url = "${getEffectiveBaseUrl()}"
 auth = "bearer"
 api_key_env = "JCODE_9ROUTER_API_KEY"
-env_file = "provider-9router.env"
 default_model = "${selectedModel || "cc/claude-opus-4-7"}"
 requires_api_key = true
 
@@ -198,7 +197,13 @@ id = "${selectedModel || "cc/claude-opus-4-7"}"`;
 
     const envContent = `JCODE_9ROUTER_API_KEY="${keyToUse}"`;
 
+    const autoSetupCmd = `printf '%s' "${keyToUse}" | jcode provider add 9router --base-url "${getEffectiveBaseUrl()}" --model "${selectedModel || "cc/claude-opus-4-7"}" --api-key-stdin --overwrite`;
+
     return [
+      {
+        filename: "Auto-setup (recommended)",
+        content: autoSetupCmd,
+      },
       {
         filename: "~/.jcode/config.toml",
         content: configToml,
